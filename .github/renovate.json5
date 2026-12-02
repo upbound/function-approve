@@ -7,8 +7,9 @@
   // but opens no PRs or Dependency Dashboard until someone approves updates in
   // the Mend portal. Repo config overrides it; tested on function-insights-query.
   mode: 'full',
-  // Every update merges itself once the required checks pass (build, lint,
-  // unit-test, e2e), like the configuration repos: Renovate labels the PR for
+  // Every non-major update merges itself once the required checks pass (build,
+  // lint, unit-test, e2e), like the configuration repos (majors: see
+  // packageRules): Renovate labels the PR for
   // e2e, renovate-approve approves it (it reads "Automerge: Enabled" from the PR
   // body when the PR opens) and Renovate merges it.
   autoApprove: true,
@@ -46,15 +47,48 @@
   },
   packageRules: [
     {
-      // Normal Go module updates wait 3 days after release, so a compromised
-      // version is more likely to be caught upstream before Renovate proposes
-      // it. Security fixes are not delayed (vulnerabilityAlerts sets no
-      // minimumReleaseAge). Scoped to Go modules: the Go proxy publishes
-      // release dates, and updates without one would be held back forever.
-      matchDatasources: [
-        'go',
+      // Every update waits 3 days after its release (Go modules, Go toolchain,
+      // function packages in example/, image tags), so a compromised version is
+      // more likely to be caught upstream before Renovate proposes it. Security
+      // fixes are not delayed: Renovate force-applies vulnerabilityAlerts, which
+      // has no minimumReleaseAge.
+      matchUpdateTypes: [
+        'major',
+        'minor',
+        'patch',
+        'pin',
+        'digest',
+        'pinDigest',
       ],
       minimumReleaseAge: '3 days',
+    },
+    {
+      // No release date: digests, and Crossplane packages (xpkg.upbound.io
+      // publishes none). With the default (timestamp-required) they would wait
+      // forever; let them through when the date is unknown, wait 3 days when it
+      // is known. The Crossplane packages are only the function refs in
+      // example/ manifests, not part of the built function.
+      matchUpdateTypes: [
+        'digest',
+        'pinDigest',
+      ],
+      minimumReleaseAgeBehaviour: 'timestamp-optional',
+    },
+    {
+      matchManagers: [
+        'crossplane',
+      ],
+      minimumReleaseAgeBehaviour: 'timestamp-optional',
+    },
+    {
+      // Major updates can change APIs that e2e only partly covers: they still
+      // run e2e (label) but wait for a human review. Security fixes merge
+      // themselves even when major (vulnerabilityAlerts is force-applied).
+      matchUpdateTypes: [
+        'major',
+      ],
+      autoApprove: false,
+      automerge: false,
     },
     {
       // Pin Dockerfile images by digest (base image, dockerfile syntax), so a
