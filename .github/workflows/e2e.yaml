@@ -68,10 +68,13 @@ jobs:
        (github.event.action == 'synchronize' &&
         github.event.pull_request.head.repo.full_name == github.repository))
     # up test names the control plane <project>-uptest-<test>, so every run in this
-    # repo uses the same one: run them one at a time.
-    concurrency:
-      group: e2e-control-plane
-      cancel-in-progress: false
+    # repo uses the same one: runs take turns, oldest first (see "Wait for earlier
+    # e2e runs"). Not a concurrency group: GitHub keeps only one waiting run per
+    # group and cancels the others, and a cancelled run posts no e2e status, so
+    # that PR would never merge.
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -195,6 +198,30 @@ jobs:
       # per repo, so one that exists now was left behind by a cancelled run and
       # would collide with this one: delete it and wait until it is gone. Fails
       # the run if the control planes can't be listed.
+      # Everything above (building and pushing the dev package) runs in parallel;
+      # from here on the shared control plane is used. Wait until every older run
+      # of this workflow in this repo has finished: the oldest run always goes
+      # first, so runs queue up in order without a lock.
+      - name: Wait for earlier e2e runs
+        if: steps.harness.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          wf=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .workflow_id)
+          for _ in $(seq 1 360); do
+            earlier=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf}/runs?per_page=100" \
+              --jq "[.workflow_runs[] | select(.id < ${GITHUB_RUN_ID} and .status != \"completed\") | .id | tostring] | join(\" \")") \
+              || { echo "Cannot list runs, retrying"; sleep 30; continue; }
+            if [ -z "${earlier}" ]; then
+              echo "No earlier e2e run in progress."
+              exit 0
+            fi
+            echo "Waiting for earlier e2e run(s): ${earlier}"
+            sleep 30
+          done
+          echo "::error::Earlier e2e runs still running after 3 hours."
+          exit 1
+
       - name: Delete leftover e2e control planes
         if: steps.harness.outputs.present == 'true' && steps.ctx.outcome == 'success'
         working-directory: e2e
