@@ -68,10 +68,13 @@ jobs:
        (github.event.action == 'synchronize' &&
         github.event.pull_request.head.repo.full_name == github.repository))
     # up test names the control plane <project>-uptest-<test>, so every run in this
-    # repo uses the same one: run them one at a time.
+    # repo uses the same one: run them one at a time. queue: max keeps up to 100
+    # runs waiting in order; the default (single) keeps only one and cancels the
+    # rest, and a cancelled run posts no e2e status, so its PR would never merge.
     concurrency:
       group: e2e-control-plane
       cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
